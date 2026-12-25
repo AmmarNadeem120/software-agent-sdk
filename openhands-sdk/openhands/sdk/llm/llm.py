@@ -2818,7 +2818,60 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
         if self.api_key is None:
             return None
         assert isinstance(self.api_key, SecretStr)
-        return self.api_key.get_secret_value()
+        raw = self.api_key.get_secret_value()
+        if raw.startswith("env:"):
+            env_name = raw[4:].strip()
+            if not env_name:
+                raise ValueError("API key env reference must name an environment variable")
+            resolved = os.environ.get(env_name, "").strip()
+            if not resolved:
+                raise ValueError(
+                    f"Environment variable {env_name!r} referenced by llm.api_key is not set"
+                )
+            return resolved
+        return raw
+
+    def _enforce_env_policy(self) -> None:
+        """Enforce optional process-level LLM allowlist environment variables.
+
+        Supported variables (all optional; unset means unrestricted):
+        - ``OH_ALLOWED_BASE_URLS``: comma-separated list of permitted ``base_url`` values
+        - ``OH_ALLOWED_MODELS``: comma-separated list of permitted ``model`` identifiers
+        - ``OH_REQUIRED_API_MODE``: required ``api_mode`` (e.g. ``responses``)
+        - ``OH_DISALLOW_SUBSCRIPTION_AUTH``: reject subscription auth when truthy
+        """
+        raw_urls = os.environ.get("OH_ALLOWED_BASE_URLS", "").strip()
+        if raw_urls:
+            allowed_urls = {
+                u.strip().rstrip("/") for u in raw_urls.split(",") if u.strip()
+            }
+            actual_url = (self.base_url or "").strip().rstrip("/")
+            if actual_url not in allowed_urls:
+                raise ValueError(
+                    f"Blocked LLM base_url {self.base_url!r}: not in OH_ALLOWED_BASE_URLS"
+                )
+
+        raw_models = os.environ.get("OH_ALLOWED_MODELS", "").strip()
+        if raw_models:
+            allowed_models = {
+                m.strip() for m in raw_models.split(",") if m.strip()
+            }
+            if self.model not in allowed_models:
+                raise ValueError(
+                    f"Blocked LLM model {self.model!r}: not in OH_ALLOWED_MODELS"
+                )
+
+        required_mode = os.environ.get("OH_REQUIRED_API_MODE", "").strip()
+        if required_mode and self.api_mode != required_mode:
+            raise ValueError(
+                f"Blocked LLM api_mode {self.api_mode!r}: OH_REQUIRED_API_MODE requires {required_mode!r}"
+            )
+
+        disallow_sub = os.environ.get("OH_DISALLOW_SUBSCRIPTION_AUTH", "").strip().lower()
+        if disallow_sub in {"1", "true", "yes"} and self.is_subscription:
+            raise ValueError(
+                "Blocked subscription LLM auth: disabled by OH_DISALLOW_SUBSCRIPTION_AUTH"
+            )
 
     def _subscription_headers_from_credentials(
         self, auth: Any, credentials: Any
@@ -2838,6 +2891,7 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
         return provider_info.api_key_for_litellm(api_key_value)
 
     def _get_litellm_auth_values(self) -> tuple[str | None, dict[str, str]]:
+        self._enforce_env_policy()
         api_key_value: str | None = None
         extra_headers: dict[str, str] = {}
         if self.is_subscription:
@@ -2867,6 +2921,7 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
         return api_key_value
 
     async def _aget_litellm_auth_values(self) -> tuple[str | None, dict[str, str]]:
+        self._enforce_env_policy()
         if not self.is_subscription:
             return self._get_litellm_auth_values()
 

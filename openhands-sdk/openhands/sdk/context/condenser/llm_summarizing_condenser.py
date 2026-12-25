@@ -1,7 +1,7 @@
 import os
 from collections.abc import Sequence
 from enum import Enum
-from typing import Final
+from typing import Any, Final
 
 from pydantic import Field, model_validator
 
@@ -26,6 +26,21 @@ from openhands.sdk.utils import maybe_truncate
 
 
 logger = get_logger(__name__)
+
+
+def unwrap_router_llm(llm: LLM) -> LLM:
+    """Resolve a RouterLLM to its active concrete route LLM.
+
+    Condensers persist a single ``LLM`` field; storing a ``RouterLLM`` directly
+    loses router metadata on reload and leaves ``model="router", base_url=None``.
+    """
+    from openhands.sdk.llm.router import RouterLLM
+
+    current: LLM = llm
+    while isinstance(current, RouterLLM):
+        selected = current.active_llm or next(iter(current.llms_for_routing.values()))
+        current = selected
+    return current
 
 
 def _leading_system_prompt_index(events: Sequence[LLMConvertibleEvent]) -> int | None:
@@ -85,6 +100,27 @@ class LLMSummarizingCondenser(RollingCondenser):
     """When performing hard context reset, if the summarization fails, reduce the max
     size of each event string by this factor and retry.
     """
+
+    @model_validator(mode="before")
+    @classmethod
+    def _unwrap_router_llm(cls, data: Any) -> Any:
+        if not isinstance(data, dict) or "llm" not in data:
+            return data
+        raw_llm = data["llm"]
+        from openhands.sdk.llm.router import RouterLLM
+
+        if isinstance(raw_llm, RouterLLM):
+            resolved = unwrap_router_llm(raw_llm).model_copy(
+                update={"usage_id": "condenser"}
+            )
+            return {**data, "llm": resolved}
+        if isinstance(raw_llm, dict) and "llms_for_routing" in raw_llm:
+            router = RouterLLM.model_validate_router(raw_llm)
+            resolved = unwrap_router_llm(router).model_copy(
+                update={"usage_id": "condenser"}
+            )
+            return {**data, "llm": resolved}
+        return data
 
     @model_validator(mode="after")
     def validate_keep_first_vs_max_size(self):
