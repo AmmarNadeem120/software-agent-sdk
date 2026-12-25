@@ -2319,7 +2319,11 @@ class ConversationService:
         return True
 
     async def set_conversation_archived(
-        self, conversation_id: UUID, *, archived: bool
+        self,
+        conversation_id: UUID,
+        *,
+        archived: bool,
+        cleanup_worktree: bool = False,
     ) -> ConversationInfo | None:
         """Persist archive state without loading or starting a conversation runtime."""
         async with self._conversation_lifecycle(conversation_id):
@@ -2361,6 +2365,16 @@ class ConversationService:
                 await live_service.close()
                 if self._event_services is not None:
                     self._event_services.pop(conversation_id, None)
+
+            if archived and cleanup_worktree:
+                worktree_dir = self._worktree_dir(record.stored)
+                if worktree_dir is not None and not any(
+                    other_id != conversation_id
+                    and other.stored.archived_at is None
+                    and self._worktree_dir(other.stored) == worktree_dir
+                    for other_id, other in self._conversation_records.items()
+                ):
+                    await asyncio.to_thread(remove_conversation_worktree, worktree_dir)
 
             return await self._conversation_info(conversation_id, record)
 

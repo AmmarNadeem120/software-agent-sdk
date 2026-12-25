@@ -572,6 +572,7 @@ class ProjectService:
         title: str | None = None,
         options: Mapping[str, Any] | None = None,
         first_note: str | None = None,
+        run_first_note: bool = True,
     ) -> ConversationInfo:
         """Start the coordinator conversation of a new project.
 
@@ -647,7 +648,7 @@ class ProjectService:
             assert coordinator is not None  # started just now
             await coordinator.send_message(
                 Message(role="user", content=[TextContent(text=first_note)]),
-                True,
+                run_first_note,
                 sender=SYSTEM_SENDER,
             )
         return info

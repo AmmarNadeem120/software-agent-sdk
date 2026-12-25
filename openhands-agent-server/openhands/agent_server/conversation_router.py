@@ -301,12 +301,18 @@ async def reprovision_local_conversation_runtime(
 @conversation_router.post("/{conversation_id}/archive")
 async def archive_conversation(
     conversation_id: UUID,
+    cleanup_worktree: Annotated[
+        bool,
+        Query(
+            title="Remove the conversation's dedicated git worktree directory if unshared"
+        ),
+    ] = False,
     conversation_service: ConversationService = Depends(get_conversation_service),
     registry: ConversationRegistry = Depends(get_conversation_registry),
 ) -> ConversationInfo:
     """Archive retained history and stop only its currently owned runtime."""
     conversation = await conversation_service.set_conversation_archived(
-        conversation_id, archived=True
+        conversation_id, archived=True, cleanup_worktree=cleanup_worktree
     )
     if conversation is None:
         raise NotFound("Conversation not found")

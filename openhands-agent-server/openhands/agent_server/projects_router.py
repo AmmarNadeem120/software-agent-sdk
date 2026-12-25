@@ -271,6 +271,64 @@ class CreateProjectRequest(BaseModel):
     )
 
 
+class RotateCoordinatorRequest(BaseModel):
+    """Start a fresh coordinator for an existing project and swap the active pointer."""
+
+    working_dir: str | None = Field(
+        default=None,
+        min_length=1,
+        description=(
+            "Workspace directory for the new coordinator. Unset, reuses the "
+            "previous coordinator's LocalWorkspace working_dir."
+        ),
+    )
+    agent_profile_id: UUID | None = Field(
+        default=None,
+        description=(
+            "Agent profile to run. Unset, reuses the previous coordinator's "
+            "profile or falls back to the project's default coordinator profile."
+        ),
+    )
+    title: str | None = Field(
+        default=None,
+        max_length=256,
+        description="Optional title for the new coordinator conversation.",
+    )
+    initial_note: str | None = Field(
+        default=None,
+        description=(
+            "Optional bootstrap note seeded into the new coordinator (sender "
+            "`system`), e.g. a milestone handoff ledger pointer."
+        ),
+    )
+    run_initial_note: bool = Field(
+        default=False,
+        description="Whether to run the new coordinator immediately on initial_note.",
+    )
+    archive_previous: bool = Field(
+        default=False,
+        description="Archive the previous coordinator conversation after swapping.",
+    )
+    max_iterations: int | None = Field(
+        default=None,
+        gt=0,
+        description="Optional max_iterations override for the new coordinator.",
+    )
+    tags: ConversationTags = Field(
+        default_factory=dict,
+        description="Additional non-reserved tags for the new coordinator.",
+    )
+
+
+class RotateCoordinatorResponse(BaseModel):
+    """Result of rotating a project's active coordinator conversation."""
+
+    project: ProjectItem
+    coordinator_conversation_id: OpenHandsUUID
+    previous_coordinator_conversation_id: OpenHandsUUID | None = None
+    archived_previous: bool = False
+
+
 class UpdateProjectRequest(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=256)
     description: str | None = Field(default=None, max_length=4096)
@@ -738,6 +796,102 @@ async def update_project(
         # Deleted between the read above and the locked write.
         raise NotFound("Project not found")
     return updated
+
+
+@projects_router.post(
+    "/{project_id}/rotate-coordinator",
+    response_model=RotateCoordinatorResponse,
+    responses={
+        404: {"description": "Project or agent profile not found"},
+        422: {"description": "Cannot resolve workspace or agent profile"},
+    },
+)
+async def rotate_project_coordinator(
+    project_id: UUID,
+    stores: _Stores,
+    payload: RotateCoordinatorRequest,
+    service: ConversationService = Depends(get_conversation_service),
+) -> RotateCoordinatorResponse:
+    """Start a fresh coordinator conversation and promote it as the project's active coordinator.
+
+    Preserves project membership, shared memory, artifacts, and full coordinator tools
+    (including ``start_child_conversation`` with worktree isolation) while resetting
+    coordinator context for a new milestone.
+    """
+    store = _store(stores)
+    project = _find(await _load(store), project_id)
+    previous_id = project.coordinator_conversation_id
+
+    if payload.agent_profile_id is not None:
+        await _require_agent_profile(stores, payload.agent_profile_id)
+
+    working_dir = payload.working_dir
+    profile_id = payload.agent_profile_id
+    if previous_id is not None and (working_dir is None or profile_id is None):
+        prev_info = await service.get_conversation(previous_id)
+        if prev_info is not None:
+            if working_dir is None:
+                ws_dir = getattr(prev_info.workspace, "working_dir", None)
+                if isinstance(ws_dir, str) and ws_dir.strip():
+                    working_dir = ws_dir
+            if profile_id is None and prev_info.launched_agent_profile is not None:
+                candidate_profile = prev_info.launched_agent_profile.agent_profile_id
+                if (
+                    candidate_profile is not None
+                    and await asyncio.to_thread(
+                        runs_in_a_project, stores, candidate_profile
+                    )
+                ):
+                    profile_id = candidate_profile
+
+    if not working_dir:
+        raise Unprocessable(
+            "Cannot determine working_dir for the new coordinator; pass working_dir explicitly."
+        )
+
+    options: dict = {"tags": dict(payload.tags)}
+    if payload.max_iterations is not None:
+        options["max_iterations"] = payload.max_iterations
+
+    try:
+        new_info = await service.projects.start_coordinator(
+            project.id.hex,
+            working_dir,
+            agent_profile_id=profile_id,
+            title=payload.title,
+            options=options,
+            first_note=payload.initial_note,
+            run_first_note=payload.run_initial_note,
+        )
+    except ValueError as exc:
+        raise Unprocessable(str(exc)) from exc
+
+    updated: ProjectItem | None = None
+
+    def apply(current: PersistedProjects) -> PersistedProjects:
+        nonlocal updated
+        changed, updated = _replace_project(
+            current,
+            project_id,
+            {"coordinator_conversation_id": new_info.id},
+        )
+        return changed
+
+    await _update(store, apply)
+    if updated is None:
+        raise NotFound("Project not found")
+
+    archived_previous = False
+    if payload.archive_previous and previous_id is not None and previous_id != new_info.id:
+        archived = await service.set_conversation_archived(previous_id, archived=True)
+        archived_previous = archived is not None
+
+    return RotateCoordinatorResponse(
+        project=updated,
+        coordinator_conversation_id=new_info.id,
+        previous_coordinator_conversation_id=previous_id,
+        archived_previous=archived_previous,
+    )
 
 
 @projects_router.delete(
