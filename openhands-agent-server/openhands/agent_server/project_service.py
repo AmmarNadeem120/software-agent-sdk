@@ -11,6 +11,7 @@ the conversation service's public methods.
 
 import asyncio
 import functools
+import os
 from collections.abc import Coroutine, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -69,6 +70,7 @@ from openhands.sdk.conversation.types import (
     PULL_REQUESTS_TAG_KEY,
     RESOLVE_NOTE_TAG_KEY,
     RESOLVED_TAG_KEY,
+    SUBCOORDINATOR_TAG_KEY,
     SYSTEM_SENDER,
 )
 from openhands.sdk.errors import Conflict, Unprocessable
@@ -115,8 +117,30 @@ PROJECT_COORDINATOR_TOOLS = (
 )
 """Tools the server adds to a coordinator it starts with a new project."""
 
+PROJECT_SUBCOORDINATOR_TOOLS = (*PROJECT_COORDINATOR_TOOLS, "resolve_conversation")
+"""Tools granted to a middle-manager worker started with ``allow_subworkers=True``."""
 
-RESERVED_TAG_KEYS = BOARD_TAG_KEYS | {PROJECT_TAG_KEY, PULL_REQUESTS_TAG_KEY}
+DEFAULT_MAX_DELEGATION_DEPTH = 2
+"""Maximum nesting depth below the root project coordinator (0=coordinator, 1=lead, 2=leaf)."""
+
+
+def _max_delegation_depth() -> int:
+    raw = os.environ.get("OH_MAX_PROJECT_DELEGATION_DEPTH", "").strip()
+    if raw:
+        try:
+            value = int(raw)
+            if 1 <= value <= 5:
+                return value
+        except ValueError:
+            pass
+    return DEFAULT_MAX_DELEGATION_DEPTH
+
+
+RESERVED_TAG_KEYS = BOARD_TAG_KEYS | {
+    PROJECT_TAG_KEY,
+    PULL_REQUESTS_TAG_KEY,
+    SUBCOORDINATOR_TAG_KEY,
+}
 """Tags the server owns on a project's members: membership, the board's state
 and the pull requests a member opened.
 
@@ -680,7 +704,9 @@ class ProjectService:
             ValueError: If there is no agent profile to start the worker from.
         """
         coordinator = coordinator_service.stored
-        await self._require_coordinator(coordinator)
+        await self._require_can_spawn_worker(
+            coordinator, allow_subworkers=request.allow_subworkers
+        )
         worker_profile = await self._worker_profile(coordinator)
         if worker_profile is None:
             raise ValueError(
@@ -691,17 +717,62 @@ class ProjectService:
             coordinator_service, request, worker_profile
         )
 
-    async def _require_coordinator(self, coordinator: StoredConversation) -> None:
+    async def _delegation_depth(
+        self, conversation: StoredConversation, root_coordinator_id: UUID | None
+    ) -> int:
+        depth = 0
+        current_id = conversation.id
+        parent_id = conversation.parent_conversation_id
+        seen: set[UUID] = {current_id}
+        while parent_id is not None and current_id != root_coordinator_id:
+            if parent_id in seen:
+                break
+            seen.add(parent_id)
+            depth += 1
+            if parent_id == root_coordinator_id:
+                break
+            parent_info = await self.conversations.get_conversation(parent_id)
+            if parent_info is None:
+                break
+            current_id = parent_info.id
+            parent_id = parent_info.parent_conversation_id
+        return depth
+
+    async def _require_can_spawn_worker(
+        self, caller: StoredConversation, *, allow_subworkers: bool
+    ) -> None:
         stores = self.stores
-        project_hex = coordinator.tags[PROJECT_TAG_KEY]
+        project_hex = caller.tags[PROJECT_TAG_KEY]
         project = (
             await asyncio.to_thread(_load_project, stores, project_hex)
             if stores is not None
             else None
         )
-        if project is None or project.coordinator_conversation_id != coordinator.id:
+        if project is None:
             raise Conflict(
                 "Only the project's coordinator starts conversations in a project"
+            )
+        is_root = project.coordinator_conversation_id == caller.id
+        is_subcoordinator = caller.tags.get(SUBCOORDINATOR_TAG_KEY) == "true"
+        if not is_root and not is_subcoordinator:
+            raise Conflict(
+                "Only the project's coordinator starts conversations in a project"
+            )
+        max_depth = _max_delegation_depth()
+        caller_depth = (
+            0
+            if is_root
+            else await self._delegation_depth(
+                caller, project.coordinator_conversation_id
+            )
+        )
+        if caller_depth >= max_depth:
+            raise Conflict(
+                f"Delegation depth limit ({max_depth}) reached; cannot spawn further child workers"
+            )
+        if allow_subworkers and caller_depth + 1 >= max_depth:
+            raise Conflict(
+                f"Delegation depth limit ({max_depth}) prevents granting allow_subworkers at depth {caller_depth + 1}"
             )
 
     async def _worker_profile(self, coordinator: StoredConversation) -> UUID | None:
@@ -798,9 +869,23 @@ class ProjectService:
             ),
             # A worker joins the project and nothing else: the coordinator's
             # other tags (an app's role or controller markers) describe it.
-            tags={PROJECT_TAG_KEY: coordinator.tags[PROJECT_TAG_KEY]},
+            tags={
+                PROJECT_TAG_KEY: coordinator.tags[PROJECT_TAG_KEY],
+                **(
+                    {SUBCOORDINATOR_TAG_KEY: "true"}
+                    if request.allow_subworkers
+                    else {}
+                ),
+            },
             autotitle=request.title is None,
             prompt=None,
+        )
+        if request.max_iterations is not None:
+            config["max_iterations"] = request.max_iterations
+        worker_tools = (
+            PROJECT_SUBCOORDINATOR_TOOLS
+            if request.allow_subworkers
+            else PROJECT_WORKER_TOOLS
         )
         start = StartConversationRequest(
             **config,
@@ -815,7 +900,7 @@ class ProjectService:
                 project_role=ProjectRole(
                     PROJECT_WORKER_PROMPT,
                     context,
-                    [Tool(name=name) for name in PROJECT_WORKER_TOOLS],
+                    [Tool(name=name) for name in worker_tools],
                 ),
             )
         except Exception as exc:

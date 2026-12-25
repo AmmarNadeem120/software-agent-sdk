@@ -2647,20 +2647,21 @@ class ConversationService:
                 else parent_stored.workspace
             )
             now = utc_now()
-            child_stored = parent_stored.model_copy(
-                update={
-                    "id": child_id,
-                    "workspace": workspace,
-                    "worktree": request.isolation == "worktree",
-                    "title": request.title,
-                    "metrics": None,
-                    "created_at": now,
-                    "updated_at": now,
-                    "parent_conversation_id": parent_id,
-                    "forked_from_conversation_id": None,
-                    "forked_from_event_id": None,
-                }
-            )
+            child_updates = {
+                "id": child_id,
+                "workspace": workspace,
+                "worktree": request.isolation == "worktree",
+                "title": request.title,
+                "metrics": None,
+                "created_at": now,
+                "updated_at": now,
+                "parent_conversation_id": parent_id,
+                "forked_from_conversation_id": None,
+                "forked_from_event_id": None,
+            }
+            if request.max_iterations is not None:
+                child_updates["max_iterations"] = request.max_iterations
+            child_stored = parent_stored.model_copy(update=child_updates)
             info, _ = await self._launch_prepared_conversation(
                 child_stored,
                 launched,

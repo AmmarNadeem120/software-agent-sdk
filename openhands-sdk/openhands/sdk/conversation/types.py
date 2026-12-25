@@ -35,6 +35,10 @@ PROJECT_TAG_KEY = "project"
 """Tag whose value is the id (hex) of the agent-server project a conversation
 belongs to. The workers a project's coordinator starts get it too."""
 
+SUBCOORDINATOR_TAG_KEY = "subcoordinator"
+"""Tag set to ``"true"`` on a project worker authorized to spawn and coordinate
+its own child workers (bounded by server delegation depth)."""
+
 PROJECTS_OFF_DETAIL = "Projects are turned off"
 """Detail of the 404 every ``/api/projects`` route answers while the user has
 the Projects feature off; project tools recognize it."""

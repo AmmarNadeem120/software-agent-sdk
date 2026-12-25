@@ -122,7 +122,11 @@ class StartChildConversationExecutor(
         url = self.launch_url or default_launch_url(self.parent_conversation_id)
         try:
             payload = StartChildConversationRequest(
-                task=action.task, title=action.title, isolation=action.isolation
+                task=action.task,
+                title=action.title,
+                isolation=action.isolation,
+                max_iterations=action.max_iterations,
+                allow_subworkers=action.allow_subworkers,
             ).model_dump(mode="json")
         except ValidationError as exc:
             return self._error(f"Invalid child conversation request: {exc}")

@@ -101,6 +101,22 @@ class StartChildConversationRequest(BaseModel):
             "Backends that manage workspaces themselves may ignore this."
         ),
     )
+    max_iterations: int | None = Field(
+        default=None,
+        gt=0,
+        description=(
+            "Optional per-child max_iterations override. When omitted, the child "
+            "inherits the parent conversation's max_iterations cap."
+        ),
+    )
+    allow_subworkers: bool = Field(
+        default=False,
+        description=(
+            "When true in a project, authorize this child as a sub-coordinator "
+            "(domain lead) that can spawn its own isolated child workers up to "
+            "the server's delegation depth limit."
+        ),
+    )
 
 
 class StartChildConversationResponse(BaseModel):

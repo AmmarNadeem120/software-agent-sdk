@@ -65,6 +65,7 @@ from openhands.sdk.conversation.types import (
     HELD_FOR_USER_STATUSES,
     PROJECT_TAG_KEY,
     RESOLVED_TAG_KEY,
+    SUBCOORDINATOR_TAG_KEY,
     TURN_TAG_KEY,
     conversation_sender,
 )
@@ -143,7 +144,7 @@ async def project_sender_line(
 async def _coordinator(
     service: "ConversationService", member_id: UUID, project_hex: str
 ) -> tuple[UUID, "EventService"] | None:
-    """The coordinator a member's news goes to, when there is one to tell."""
+    """The coordinator (or parent sub-coordinator) a member's news goes to."""
     persisted = await _load_projects(service)
     if persisted is None:
         return None
@@ -151,6 +152,17 @@ async def _coordinator(
     coordinator_id = project.coordinator_conversation_id if project else None
     if coordinator_id is None or coordinator_id == member_id:
         return None
+    member = await service.get_conversation(member_id)
+    if member is not None and member.parent_conversation_id is not None:
+        parent_id = member.parent_conversation_id
+        if parent_id != coordinator_id and parent_id != member_id:
+            parent_svc = await service.get_event_service(parent_id)
+            if (
+                parent_svc is not None
+                and parent_svc.stored.tags.get(PROJECT_TAG_KEY) == project_hex
+                and parent_svc.stored.tags.get(SUBCOORDINATOR_TAG_KEY) == "true"
+            ):
+                return parent_id, parent_svc
     coordinator = await service.get_event_service(coordinator_id)
     if (
         coordinator is None

@@ -41,6 +41,22 @@ class StartChildConversationAction(Action):
             "directory. 'shared' always runs it in the same directory."
         ),
     )
+    max_iterations: int | None = Field(
+        default=None,
+        gt=0,
+        description=(
+            "Optional iteration cap override for this child conversation. "
+            "Omit to inherit the parent conversation's max_iterations."
+        ),
+    )
+    allow_subworkers: bool = Field(
+        default=False,
+        description=(
+            "When true, grant this child coordinator tools so it can act as a "
+            "middle-manager and spawn its own isolated child workers (bounded by "
+            "server delegation depth)."
+        ),
+    )
 
     @property
     def visualize(self) -> Text:
