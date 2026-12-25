@@ -50,6 +50,10 @@ from openhands.agent_server.dependencies import (
     get_stores,
 )
 from openhands.agent_server.experimental_features import feature_enabled_now
+from openhands.agent_server.handoff import (
+    load_handoff_record,
+    save_handoff_receipt,
+)
 from openhands.agent_server.models import StoredConversation
 from openhands.agent_server.persistence import (
     FileProjectsStore,
@@ -1019,6 +1023,13 @@ class ResolveConversationRequest(BaseModel):
             "never over the user's own resolve."
         ),
     )
+    receipt: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "Optional structured JSON handoff receipt. Required and validated "
+            "when `by='agent'` and the conversation has a `handoff_schema`."
+        ),
+    )
 
 
 async def _set_member_resolved(
@@ -1028,6 +1039,7 @@ async def _set_member_resolved(
     service: ConversationService,
     resolved: bool,
     by: Literal["user", "agent"] = "user",
+    receipt: dict[str, Any] | None = None,
 ) -> Response:
     _find(await _load(_store(stores)), project_id)
     info = await service.get_conversation(conversation_id)
@@ -1043,6 +1055,29 @@ async def _set_member_resolved(
             "This conversation asked the user a question they have not answered "
             "yet. It is theirs to answer: end your turn without resolving."
         )
+    if resolved:
+        existing_handoff = await asyncio.to_thread(
+            load_handoff_record, service.conversations_dir, conversation_id
+        )
+        has_schema = (
+            existing_handoff is not None
+            and existing_handoff.handoff_schema is not None
+        )
+        if by == "agent" and has_schema and receipt is None:
+            raise Unprocessable(
+                "A structured `receipt` matching this conversation's handoff_schema "
+                "is required to resolve it."
+            )
+        if receipt is not None:
+            try:
+                await asyncio.to_thread(
+                    save_handoff_receipt,
+                    service.conversations_dir,
+                    conversation_id,
+                    receipt,
+                )
+            except ValueError as exc:
+                raise Unprocessable(str(exc)) from exc
     if resolved and by == "agent":
         # The agent is inside its own tool call: answer at once (see
         # ProjectService.resolve_for_agent).
@@ -1081,8 +1116,9 @@ async def resolve_project_conversation(
     the conversation reopens it, as before.
     """
     by = body.by if body is not None else "user"
+    receipt = body.receipt if body is not None else None
     return await _set_member_resolved(
-        project_id, conversation_id, stores, service, True, by
+        project_id, conversation_id, stores, service, True, by, receipt=receipt
     )
 
 

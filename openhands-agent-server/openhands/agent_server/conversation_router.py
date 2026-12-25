@@ -1,6 +1,7 @@
 """Conversation router for OpenHands SDK."""
 
 import json
+import asyncio
 from typing import Annotated
 from uuid import UUID
 
@@ -23,6 +24,7 @@ from openhands.agent_server.conversation_service import (
     ConversationArchivedError,
     ConversationService,
 )
+from openhands.agent_server.handoff import HandoffRecord, load_handoff_record
 from openhands.agent_server.dependencies import (
     get_cipher,
     get_conversation_registry,
@@ -332,6 +334,27 @@ async def unarchive_conversation(
     if conversation is None:
         raise NotFound("Conversation not found")
     return _with_runtime_info(registry, conversation)
+
+
+@conversation_router.get(
+    "/{conversation_id}/handoff",
+    response_model=HandoffRecord,
+    responses=error_responses({NotFound: "Conversation not found"}),
+)
+async def get_conversation_handoff(
+    conversation_id: UUID,
+    conversation_service: ConversationService = Depends(get_conversation_service),
+) -> HandoffRecord:
+    """Return the conversation's structured handoff schema and validated receipt."""
+    conversation = await conversation_service.get_conversation(conversation_id)
+    if conversation is None:
+        raise NotFound("Conversation not found")
+    record = await asyncio.to_thread(
+        load_handoff_record, conversation_service.conversations_dir, conversation_id
+    )
+    if record is None:
+        return HandoffRecord(conversation_id=conversation_id)
+    return record
 
 
 @conversation_router.get(

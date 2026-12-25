@@ -117,6 +117,13 @@ class StartChildConversationRequest(BaseModel):
             "the server's delegation depth limit."
         ),
     )
+    handoff_schema: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "Optional JSON Schema (Draft 2020-12) that the child worker must "
+            "satisfy in its `receipt` payload when calling `resolve_conversation`."
+        ),
+    )
 
 
 class StartChildConversationResponse(BaseModel):

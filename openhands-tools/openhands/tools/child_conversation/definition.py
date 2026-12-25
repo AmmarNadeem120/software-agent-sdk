@@ -1,7 +1,7 @@
 """Action, observation, and tool definitions for start_child_conversation."""
 
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, ClassVar, Literal, Self
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, Self
 
 from pydantic import Field
 from rich.text import Text
@@ -55,6 +55,13 @@ class StartChildConversationAction(Action):
             "When true, grant this child coordinator tools so it can act as a "
             "middle-manager and spawn its own isolated child workers (bounded by "
             "server delegation depth)."
+        ),
+    )
+    handoff_schema: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "Optional JSON Schema that the child must satisfy when submitting "
+            "a structured `receipt` to `resolve_conversation`."
         ),
     )
 

@@ -7,7 +7,7 @@ needs, and send one of them a follow-up.
 """
 
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, ClassVar, Self
+from typing import TYPE_CHECKING, Any, ClassVar, Self
 
 from pydantic import BaseModel, Field
 from rich.text import Text
@@ -735,7 +735,15 @@ class UpdateProjectMemoryTool(
 
 
 class ResolveConversationAction(Action):
-    """Mark this conversation resolved: nothing is left in it."""
+    """Mark this conversation resolved, optionally attaching a structured JSON receipt."""
+
+    receipt: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "Optional structured JSON handoff receipt (required and validated "
+            "when the parent conversation supplied `handoff_schema`)."
+        ),
+    )
 
     @property
     def visualize(self) -> Text:

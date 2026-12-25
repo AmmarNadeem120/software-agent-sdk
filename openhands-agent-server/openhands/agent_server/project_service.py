@@ -20,6 +20,11 @@ from uuid import UUID, uuid4
 from weakref import WeakValueDictionary
 
 from openhands.agent_server.event_service import EventService
+from openhands.agent_server.handoff import (
+    format_handoff_prompt_suffix,
+    save_handoff_schema,
+    validate_handoff_schema,
+)
 from openhands.agent_server.exceptions import ServiceInactive
 from openhands.agent_server.experimental_features import (
     ASK_USER,
@@ -842,6 +847,11 @@ class ProjectService:
         worker uses. It does not take the coordinator's agent, launch
         additions or client tools.
         """
+        if request.handoff_schema is not None:
+            try:
+                validate_handoff_schema(request.handoff_schema)
+            except ValueError as exc:
+                raise Unprocessable(str(exc)) from exc
         coordinator = coordinator_service.stored
         coordinator_id = coordinator.id
         worker_id = uuid4()
@@ -864,7 +874,16 @@ class ProjectService:
             # The coordinator sends the task, which opens with its sender line.
             initial_message=SendMessageRequest(
                 role="user",
-                content=[TextContent(text=request.task)],
+                content=[
+                    TextContent(
+                        text=(
+                            f"{request.task}\n\n"
+                            f"{format_handoff_prompt_suffix(request.handoff_schema)}"
+                            if request.handoff_schema is not None
+                            else request.task
+                        )
+                    )
+                ],
                 sender_conversation_id=coordinator_id,
             ),
             # A worker joins the project and nothing else: the coordinator's
@@ -909,6 +928,13 @@ class ProjectService:
             raise ValueError(
                 f"Cannot start the conversation from agent profile {profile_id}: {exc}"
             ) from exc
+        if request.handoff_schema is not None:
+            await asyncio.to_thread(
+                save_handoff_schema,
+                self.conversations.conversations_dir,
+                worker_id,
+                request.handoff_schema,
+            )
         info = await self._titled(info, request.title)
         workspace = cast(LocalWorkspace, info.workspace)
         coordinator_workspace = cast(LocalWorkspace, coordinator.workspace)

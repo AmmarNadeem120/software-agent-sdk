@@ -566,10 +566,13 @@ class ResolveConversationExecutor(
         try:
             project_id = self._client.project_id()
             own_id = self._client.conv_state.id.hex
+            payload: dict[str, Any] = {"by": "agent"}
+            if action.receipt is not None:
+                payload["receipt"] = action.receipt
             self._client.request(
                 "POST",
                 f"/api/projects/{project_id}/conversations/{own_id}/resolve",
-                json={"by": "agent"},
+                json=payload,
             )
         except ProjectToolError as exc:
             return ResolveConversationObservation.from_text(

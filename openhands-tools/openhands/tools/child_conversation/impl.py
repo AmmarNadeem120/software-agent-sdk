@@ -127,6 +127,7 @@ class StartChildConversationExecutor(
                 isolation=action.isolation,
                 max_iterations=action.max_iterations,
                 allow_subworkers=action.allow_subworkers,
+                handoff_schema=action.handoff_schema,
             ).model_dump(mode="json")
         except ValidationError as exc:
             return self._error(f"Invalid child conversation request: {exc}")

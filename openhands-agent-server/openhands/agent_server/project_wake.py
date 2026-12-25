@@ -22,6 +22,7 @@ then, from its event log.
 """
 
 import asyncio
+import json
 import weakref
 from collections.abc import Callable, Iterator
 from datetime import datetime
@@ -34,6 +35,7 @@ from openhands.agent_server.exceptions import (
     ServiceInactive,
 )
 from openhands.agent_server.experimental_features import feature_enabled_now
+from openhands.agent_server.handoff import load_handoff_record
 from openhands.agent_server.message_sender import (
     SenderError,
 )
@@ -299,12 +301,22 @@ async def notify_coordinator(
         line = card_line(title, member_id)
     else:
         line = update_line(title, member_id, asked=asked)
+    handoff = await asyncio.to_thread(
+        load_handoff_record, service.conversations_dir, member_id
+    )
+    if handoff is not None and handoff.receipt is not None and not asked:
+        body_text = (
+            "[Structured Handoff Receipt]\n"
+            + json.dumps(handoff.receipt, indent=2, sort_keys=True)
+        )
+    else:
+        body_text = update_text(text)
     await _deliver(
         service,
         coordinator_id,
         coordinator,
         member_id,
-        [TextContent(text=line), TextContent(text=update_text(text))],
+        [TextContent(text=line), TextContent(text=body_text)],
         run=not by_user,
     )
     return True
