@@ -1,5 +1,7 @@
 <a name="readme-top"></a>
 
+> **Custom Multi-Agent Orchestration Fork** — Built on top of upstream `OpenHands/software-agent-sdk`, adding four production swarm improvements validated across ~100 parallel worktree conversations: (1) `RouterLLM` condenser unwrapping + env-var LLM policy & `env:<VAR>` key indirection, (2) `POST /api/projects/{id}/rotate-coordinator` + archive-time worktree cleanup (`cleanup_worktree=true`), (3) 2-tier nested project workers (`allow_subworkers`, parent-scoped wake-ups, per-child `max_iterations`), and (4) Draft 2020-12 schema-validated structured handoff receipts (`resolve_conversation(receipt=...)` + `GET /api/conversations/{id}/handoff`). See [FORK_ENHANCEMENTS.md](FORK_ENHANCEMENTS.md) for architecture and test coverage.
+
 <div align="center">
   <img src="https://raw.githubusercontent.com/OpenHands/docs/main/openhands/static/img/logo.png" alt="Logo" width="200">
   <h1 align="center">OpenHands Software Agent SDK </h1>
